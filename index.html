@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>弈仙牌 · 百家之道环境强度与真实8格成型阵（修复空槽普攻版）</title>
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">弈</div>
+      <div>
+        <h1>弈仙牌 · S10 百家之道环境榜单</h1>
+        <p class="subtitle">已修复空槽「普通攻击」压紧问题 · 每套成型阵附带官方 <code>gma</code> 真实复盘代码</p>
+      </div>
+    </div>
+    <div class="meta-pills" id="meta-pills">
+      <span class="pill">加载快照中…</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="toolbar">
+      <div class="seg" id="tab-seg" role="tablist">
+        <button class="seg-btn active" data-tab="combos">角色 + 副职强度榜</button>
+        <button class="seg-btn" data-tab="chars">单角色综合排名</button>
+        <button class="seg-btn" data-tab="boards">真实 8 格成型阵</button>
+      </div>
+      <div class="filters">
+        <div class="seg" id="band-seg" aria-label="分段筛选">
+          <button class="seg-btn active" data-band="6000">6000+</button>
+          <button class="seg-btn" data-band="4000">4000+</button>
+          <button class="seg-btn" data-band="3000">3000+</button>
+        </div>
+        <select id="sect-filter" aria-label="门派筛选">
+          <option value="0">全部门派</option>
+          <option value="1">云灵剑宗</option>
+          <option value="2">七星阁</option>
+          <option value="3">五行道盟</option>
+          <option value="4">锻玄宗</option>
+        </select>
+        <select id="sort-select" aria-label="排序方式">
+          <option value="avg_place">按均名（最强优先）</option>
+          <option value="power">按综合强度分</option>
+          <option value="win1_rate">按吃鸡率</option>
+          <option value="top4_rate">按前四率</option>
+          <option value="graw">按对局样本量</option>
+        </select>
+        <label class="chk" id="empty-only-wrap" hidden>
+          <input type="checkbox" id="empty-only"> 只看含「普通攻击」空槽阵
+        </label>
+        <input type="search" id="search-input" placeholder="搜索角色 / 副职 / 卡牌名…">
+      </div>
+    </section>
+
+    <section class="summary-strip" id="summary-strip"></section>
+    <section class="content" id="content">
+      <div class="loading">正在读取最新 S10 环境快照…</div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    原始对局来源：<a href="https://huggingface.co/datasets/sharpobject/yxp_replays" target="_blank" rel="noopener">sharpobject/yxp_replays</a> ·
+    S10 全赛季强度基线：<a href="https://raymondwrw.github.io/yxp-card-stats/hundred_school/" target="_blank" rel="noopener">yxp-card-stats</a> ·
+    本站在还原化神期成型阵时完整保留 <code>usedCards</code> 中的 <code>0</code>（普通攻击空槽），并按游戏官方 <code>ProjectUtils::EncryptRecordCode</code> 生成可直贴【战绩 → 战绩代码】的真实复盘码。
+  </footer>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
