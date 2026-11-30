@@ -1,72 +1,161 @@
-<!doctype html>
-<html lang="zh-CN">
+﻿<!DOCTYPE html>
+<html lang="zh">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>弈仙牌 · 百家之道环境强度与真实8格成型阵（修复空槽普攻版）</title>
-  <link rel="stylesheet" href="style.css?v=1">
+<meta charset="utf-8">
+<base href="./">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百家之道 流派统计 · Hundred Schools builds · 弈仙牌 数据</title>
+<link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">弈</div>
+<body data-start="builds10">
+<header>
+  <a class="home" href="./" data-i18n="home">← 首页</a>
+  <h1 data-i18n="title">弈仙牌 数据</h1>
+  <p class="sub">
+    <span id="sub-cards" hidden>
+      <span data-i18n="subPre">数据来自</span>
+      <span id="gamecount">…</span>
+      <span data-i18n="subMid">次出战 ·</span>
+      <span id="cardcount">…</span>
+      <span data-i18n="subPost">张卡牌</span>
+    </span>
+    <span id="sub-elo" data-i18n="subElo" hidden>基于排位与道心对局的技术分，可跨段位、跨赛季比较</span>
+    <span id="sub-builds" data-i18n="subBuilds10">百家之道 · 排位流派（段位分≥3000）· 近期加权（约4天半衰期）</span>
+  </p>
+</header>
+
+<div id="tabbar">
+  <button class="tab on" data-tab="builds10" data-i18n="tabBuilds10">赛季 · 百家之道</button>
+  <button class="tab" data-tab="builds9" data-i18n="tabBuilds9">赛季 · 天衍万象</button>
+  <button class="tab" data-tab="cards" data-i18n="tabCards">卡牌 · 天机刻印 / 临渊织梦</button>
+  <button class="tab" data-tab="elo" data-i18n="tabElo" hidden>天梯 · Elo</button>
+  <div class="seg" id="lang">
+    <button data-v="en">EN</button>
+    <button data-v="zh" class="on">中文</button>
+  </div>
+</div>
+
+<section id="view-cards" hidden>
+<div class="controls">
+  <div class="ctl">
+    <label data-i18n="tier">DaoXin tier</label>
+    <div class="seg" id="threshold">
+      <button data-v="4000" class="on">≥ 4000</button>
+      <button data-v="6000">≥ 6000</button>
+    </div>
+  </div>
+  <div class="ctl" id="season-ctl">
+    <label data-i18n="season">Season</label>
+    <div class="ms" data-ms="season"></div>
+  </div>
+  <div class="ctl" id="career-ctl">
+    <label data-i18n="career">Career</label>
+    <div class="ms" data-ms="career"></div>
+  </div>
+  <div class="ctl" id="character-ctl">
+    <label data-i18n="character">Character</label>
+    <div class="ms" data-ms="character"></div>
+  </div>
+
+  <div class="ctl">
+    <label><span data-i18n="rounds">Rounds</span>: <span id="roundlbl">1–27</span></label>
+    <div class="dual" id="rounds">
+      <input type="range" id="rlo" min="1" max="27" value="1">
+      <input type="range" id="rhi" min="1" max="27" value="27">
+    </div>
+  </div>
+
+  <div class="ctl">
+    <label data-i18n="sortby">Sort by</label>
+    <select id="sort">
+      <option value="pop" data-i18n="popularity">Popularity</option>
+      <option value="wr" data-i18n="winrate">Win rate</option>
+      <option value="name" data-i18n="cardname">Name</option>
+    </select>
+  </div>
+  <div class="ctl">
+    <label><span data-i18n="mingames">Min games</span> <span id="minlbl">30</span></label>
+    <input type="range" id="mingames" min="0" max="1000" value="30" step="10">
+  </div>
+  <div class="ctl grow">
+    <label data-i18n="search">Search</label>
+    <input type="text" id="search" placeholder="…">
+  </div>
+</div>
+
+<main id="grid"></main>
+<div id="empty" class="empty" hidden data-i18n="nomatch">No cards match these filters.</div>
+</section>
+
+<section id="view-builds">
+  <div class="builds-bar">
+    <div id="crumbs" class="crumbs"></div>
+    <div class="ctl" id="tier-ctl">
+      <label data-i18n="tier2">段位分 ≥</label>
+      <div class="seg" id="tier">
+        <button data-v="3000" class="on">3000</button>
+        <button data-v="4000">4000</button>
+        <button data-v="6000">6000</button>
+      </div>
+    </div>
+    <div class="ctl" id="bsort-ctl">
+      <label data-i18n="sortby">Sort by</label>
+      <div class="selrow"><select id="bsort">
+        <option value="power" data-i18n="powerScore">Power</option>
+        <option value="place" data-i18n="avgplace">Avg placement</option>
+        <option value="pop" data-i18n="popularity">Popularity</option>
+        <option value="wheelchair" data-i18n="wheelchair">Wheelchair index</option>
+      </select><button type="button" id="sortinfo-btn" class="infobtn" aria-label="info">i</button></div>
+      <div id="sortinfo" class="infopop" hidden></div>
+    </div>
+  </div>
+  <div id="builds-content"></div>
+</section>
+
+<section id="view-elo" hidden>
+  <div id="elo-content"></div>
+</section>
+
+<footer>
+  <span data-i18n="footData">Data:</span>
+  <a href="https://huggingface.co/datasets/sharpobject/yxp_replays">sharpobject/yxp_replays</a> ·
+  <span data-i18n="footArt">card art:</span>
+  <a href="https://sharpobject.github.io/yxp_wiki/">yxp_wiki</a>.
+  <span data-i18n="footNote">Win rate = round wins / rounds the card was on the player's board. Levels merged on tiles.</span>
+  <div id="updated"></div>
+</footer>
+
+<!-- card detail modal -->
+<div id="modal" class="modal" hidden>
+  <div class="modal-bg"></div>
+  <div class="modal-card">
+    <button class="close" id="modalClose">✕</button>
+    <div class="modal-head">
+      <img id="mImg" alt="">
       <div>
-        <h1>弈仙牌 · S10 百家之道环境榜单</h1>
-        <p class="subtitle">已修复空槽「普通攻击」压紧问题 · 每套成型阵附带官方 <code>gma</code> 真实复盘代码</p>
+        <div class="mName" id="mName"></div>
+        <div class="mSect" id="mSect"></div>
+        <div class="mTot" id="mTot"></div>
       </div>
     </div>
-    <div class="meta-pills" id="meta-pills">
-      <span class="pill">加载快照中…</span>
+    <div class="modal-levels">
+      <span data-i18n="levels">Levels</span>:
+      <span id="mLevels" class="levelchips"></span>
     </div>
-  </header>
+    <div class="chart-wrap">
+      <div class="chart-title" data-i18n="wrByRound">Win rate by round</div>
+      <div id="chartWR" class="chart"></div>
+    </div>
+    <div class="chart-wrap">
+      <div class="chart-title" data-i18n="popByRound">Popularity by round (games)</div>
+      <div id="chartPop" class="chart"></div>
+    </div>
+  </div>
+</div>
 
-  <main class="wrap">
-    <section class="toolbar">
-      <div class="seg" id="tab-seg" role="tablist">
-        <button class="seg-btn active" data-tab="combos">角色 + 副职强度榜</button>
-        <button class="seg-btn" data-tab="chars">单角色综合排名</button>
-        <button class="seg-btn" data-tab="boards">真实 8 格成型阵</button>
-      </div>
-      <div class="filters">
-        <div class="seg" id="band-seg" aria-label="分段筛选">
-          <button class="seg-btn active" data-band="6000">6000+</button>
-          <button class="seg-btn" data-band="4000">4000+</button>
-          <button class="seg-btn" data-band="3000">3000+</button>
-        </div>
-        <select id="sect-filter" aria-label="门派筛选">
-          <option value="0">全部门派</option>
-          <option value="1">云灵剑宗</option>
-          <option value="2">七星阁</option>
-          <option value="3">五行道盟</option>
-          <option value="4">锻玄宗</option>
-        </select>
-        <select id="sort-select" aria-label="排序方式">
-          <option value="avg_place">按均名（最强优先）</option>
-          <option value="power">按综合强度分</option>
-          <option value="win1_rate">按吃鸡率</option>
-          <option value="top4_rate">按前四率</option>
-          <option value="graw">按对局样本量</option>
-        </select>
-        <label class="chk" id="empty-only-wrap" hidden>
-          <input type="checkbox" id="empty-only"> 只看含「普通攻击」空槽阵
-        </label>
-        <input type="search" id="search-input" placeholder="搜索角色 / 副职 / 卡牌名…">
-      </div>
-    </section>
-
-    <section class="summary-strip" id="summary-strip"></section>
-    <section class="content" id="content">
-      <div class="loading">正在读取最新 S10 环境快照…</div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    原始对局来源：<a href="https://huggingface.co/datasets/sharpobject/yxp_replays" target="_blank" rel="noopener">sharpobject/yxp_replays</a> ·
-    S10 全赛季强度基线：<a href="https://raymondwrw.github.io/yxp-card-stats/hundred_school/" target="_blank" rel="noopener">yxp-card-stats</a> ·
-    本站在还原化神期成型阵时完整保留 <code>usedCards</code> 中的 <code>0</code>（普通攻击空槽），并按游戏官方 <code>ProjectUtils::EncryptRecordCode</code> 生成可直贴【战绩 → 战绩代码】的真实复盘码。
-  </footer>
-
-  <div class="toast" id="toast" hidden></div>
-  <script src="app.js?v=1"></script>
+<!-- yxp_wiki card renderer (vendored, used with permission): composes card faces in a worker -->
+<script src="vendor/card-components/runtime/cards.js?v=1"></script>
+<script src="app.js"></script>
+<script src="elo.js"></script>
 </body>
 </html>
