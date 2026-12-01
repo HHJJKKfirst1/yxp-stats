@@ -1,8 +1,9 @@
-name: Daily S10 fixed meta refresh
+name: Auto-sync S10 stats and fixed 8-slot boards
 
 on:
   schedule:
-    - cron: "30 9 * * *" # Daily 17:30 CST
+    - cron: "5 9 * * *"   # Daily 17:05 CST (right after upstream 16:40 CST refresh)
+    - cron: "5 23 * * *"  # Daily 07:05 CST (after overnight HuggingFace replay shards)
   workflow_dispatch:
 
 permissions:
@@ -18,14 +19,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r pipeline/requirements.txt
-      - run: python -u pipeline/build_meta_s10.py --shards 25
+      - run: python -u pipeline/sync_all.py --shards 25
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/meta_s10_fixed.json
+          git add data/names.json data/season10.json data/season10_builds.json data/season10_fates.json data/meta_s10_fixed.json
           if git diff --cached --quiet; then
             echo "No changes."
           else
-            git commit -m "chore(data): daily fixed S10 meta snapshot ($(date -u +%Y-%m-%d))"
+            git commit -m "chore(data): auto-sync S10 stats & fixed 8-slot boards ($(date -u +%Y-%m-%d))"
             git push
           fi

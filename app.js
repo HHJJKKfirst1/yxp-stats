@@ -192,13 +192,197 @@ const S = {
 };
 const cache = {};
 let NAMES = null, DATA = null;
+const UPSTREAM_DATA_BASE = "https://raymondwrw.github.io/yxp-card-stats/data";
+let FIXED_META_CACHE = null;
 const $ = (s) => document.querySelector(s);
 let raf = 0;
 const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); };
 
+async function fetchWithTimeout(url, timeoutMs = 15000, opts = {}) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+  try {
+    const res = await fetch(url, Object.assign({ cache: "no-cache" }, opts, ctrl ? { signal: ctrl.signal } : {}));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fetchLiveJson(relPath, { preferUpstream = true, timeoutMs = 15000 } = {}) {
+  const localUrl = `data/${relPath}`;
+  const upstreamUrl = `${UPSTREAM_DATA_BASE}/${relPath}`;
+  if (preferUpstream) {
+    try {
+      const res = await fetchWithTimeout(upstreamUrl, timeoutMs);
+      const data = await res.json();
+      return { data, res, source: "upstream" };
+    } catch (_) { /* fall back to local mirror */ }
+  }
+  const res = await fetchWithTimeout(localUrl, timeoutMs);
+  const data = await res.json();
+  return { data, res, source: "local" };
+}
+
+async function loadFixedMeta() {
+  if (FIXED_META_CACHE !== null) return FIXED_META_CACHE;
+  try {
+    const res = await fetchWithTimeout("data/meta_s10_fixed.json", 12000);
+    FIXED_META_CACHE = await res.json();
+  } catch (_) {
+    FIXED_META_CACHE = false;
+  }
+  return FIXED_META_CACHE;
+}
+
+function baseCardId(cid) {
+  if (typeof cid !== "number" || cid <= 0) return 0;
+  return cid - (Math.floor(cid / 10000) % 100) * 10000;
+}
+
+function patchBuildsWithEmptySlots(bd, fx) {
+  if (!bd || !Array.isArray(bd.families) || !bd.builds || !fx || !fx.fixed_boards) return bd;
+  const families = bd.families;
+  let emptyIdx = families.findIndex((f) => f && typeof f === "object" && f.img === 0);
+  if (emptyIdx < 0) {
+    emptyIdx = families.length;
+    families.push({ i: emptyIdx, en: "Normal Attack", cn: "普通攻击", img: 0, pop: 0.0 });
+  }
+  const cmpScore = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  };
+  const seqIndex = new Map();
+  const setIndex = new Map();
+  for (const [comboKey, rows] of Object.entries(fx.fixed_boards)) {
+    if (!Array.isArray(rows)) continue;
+    const sMap = new Map();
+    const mMap = new Map();
+    for (const b of rows) {
+      const slots = (b && b.slots) || [];
+      const neSeq = [];
+      for (const sl of slots) {
+        if (sl && !sl.empty && Number(sl.base_id) > 0) neSeq.push(Number(sl.base_id));
+      }
+      if (!neSeq.length) continue;
+      const seqKey = neSeq.join(",");
+      const setKey = neSeq.slice().sort((x, y) => x - y).join(",");
+      const score = [b.has_empty ? 1 : 0, Number(b.games_6k || 0), Number(b.games || 0), Number(b.wr || 0)];
+      const prevS = sMap.get(seqKey);
+      if (!prevS || cmpScore(score, prevS._sc) > 0) sMap.set(seqKey, { b, _sc: score });
+      const prevM = mMap.get(setKey);
+      if (!prevM || cmpScore(score, prevM._sc) > 0) mMap.set(setKey, { b, _sc: score });
+    }
+    seqIndex.set(comboKey, sMap);
+    setIndex.set(comboKey, mMap);
+  }
+
+  const resolveNonEmptyBases = (fSeq, imgSeq) => {
+    const out = [];
+    for (let idx = 0; idx < fSeq.length; idx++) {
+      const fi = fSeq[idx];
+      if (fi === emptyIdx) continue;
+      let cid = (Array.isArray(imgSeq) && idx < imgSeq.length) ? Number(imgSeq[idx] || 0) : 0;
+      if (!cid && Number.isInteger(fi) && fi >= 0 && fi < families.length) {
+        cid = Number((families[fi] && families[fi].img) || 0);
+      }
+      out.push(baseCardId(cid));
+    }
+    return out;
+  };
+
+  const expandPair = (comboKey, fSeq, imgSeq) => {
+    if (!Array.isArray(fSeq) || !fSeq.length) return [fSeq, imgSeq, []];
+    const imgs = Array.isArray(imgSeq) ? imgSeq.slice()
+      : fSeq.map((fi) => Number((families[fi] && families[fi].img) || 0));
+    const sMap = seqIndex.get(comboKey);
+    const mMap = setIndex.get(comboKey);
+    const ne = resolveNonEmptyBases(fSeq, imgs);
+    const seqKey = ne.join(",");
+    const setKey = ne.slice().sort((x, y) => x - y).join(",");
+    const hitS = sMap ? sMap.get(seqKey) : null;
+    const hitM = mMap ? mMap.get(setKey) : null;
+    const hit = hitS ? hitS.b : null;
+    const reps = (hit && hit.replays) || (hitM && hitM.b && hitM.b.replays) || [];
+    if (fSeq.includes(emptyIdx)) return [fSeq, imgs, reps];
+    if (fSeq.length < 8 && hit && hit.has_empty) {
+      const obsSlots = hit.slots || [];
+      const nonEmptyCount = obsSlots.filter((sl) => sl && !sl.empty).length;
+      if (nonEmptyCount === fSeq.length) {
+        const newF = [], newImg = [];
+        let ptr = 0;
+        for (const sl of obsSlots) {
+          if (sl && sl.empty) {
+            newF.push(emptyIdx); newImg.push(0);
+          } else {
+            const fi = fSeq[ptr];
+            newF.push(fi);
+            newImg.push(ptr < imgs.length ? imgs[ptr] : Number((families[fi] && families[fi].img) || 0));
+            ptr++;
+          }
+        }
+        if (ptr === fSeq.length) return [newF, newImg, reps];
+      }
+    }
+    return [fSeq, imgs, reps];
+  };
+
+  const boardReplays = Object.assign({}, bd.board_replays || {});
+  const recordReplays = (comboKey, fSeq, reps) => {
+    if (!reps || !reps.length) return;
+    const k = `${comboKey}|${fSeq.join(",")}`;
+    if (!boardReplays[k]) {
+      boardReplays[k] = reps.slice(0, 2).map((r) => ({
+        code: r.code, rank: r.rank || 1, score: r.score || 0, round: r.round || 0,
+      }));
+    }
+  };
+
+  for (const [bkey, bval] of Object.entries(bd.builds)) {
+    if (!bval || typeof bval !== "object") continue;
+    const comboKey = bkey.split("|")[0];
+    if (!seqIndex.has(comboKey) && !setIndex.has(comboKey)) continue;
+    for (const sec of ["boards", "mboards"]) {
+      const secMap = bval[sec];
+      if (!secMap || typeof secMap !== "object") continue;
+      for (const [rk, rows] of Object.entries(secMap)) {
+        if (sec === "boards" && String(rk) !== "5") continue;
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (!Array.isArray(row) || row.length < 3) continue;
+          const origF = row[0];
+          const origImgs = row.length > 3 ? row[3] : null;
+          const [newF, newImgs, reps] = expandPair(comboKey, origF, origImgs);
+          if (newF !== origF) {
+            row[0] = newF;
+            if (row.length > 3) row[3] = newImgs; else row.push(newImgs);
+          }
+          recordReplays(comboKey, row[0], reps);
+          const varsList = Array.isArray(row[2]) ? row[2] : [];
+          for (const v of varsList) {
+            if (!Array.isArray(v) || v.length < 2) continue;
+            const vf = v[0];
+            const vimgs = v.length > 2 ? v[2] : null;
+            const [newVf, newVimgs, vreps] = expandPair(comboKey, vf, vimgs);
+            if (newVf !== vf) {
+              v[0] = newVf;
+              if (v.length > 2) v[2] = newVimgs; else v.push(newVimgs);
+            }
+            recordReplays(comboKey, v[0], vreps);
+          }
+        }
+      }
+    }
+  }
+  bd.empty_fam_idx = emptyIdx;
+  bd.board_replays = boardReplays;
+  return bd;
+}
+
 // ---- load ------------------------------------------------------------------
 async function boot() {
-  NAMES = await fetch("data/names.json").then((r) => r.json());
+  NAMES = (await fetchLiveJson("names.json", { timeoutMs: 10000 })).data;
   wireStatic();
   wireBuilds();
   // Each tool page (hundred_school/, elo/, ...) is this app opened on a tab (body[data-start], see make_pages.py).
@@ -215,7 +399,7 @@ async function boot() {
 let CARDS_INIT = false;      // cards data is loaded lazily on first Cards-tab open
 async function loadThreshold(th) {
   S.th = th;
-  if (!cache[th]) cache[th] = await fetch(`data/data_${th}.json`).then((r) => r.json());
+  if (!cache[th]) cache[th] = (await fetchLiveJson(`data_${th}.json`, { timeoutMs: 25000 })).data;
   DATA = cache[th];
   const m = DATA.meta;
   // default selections = everything
@@ -795,9 +979,9 @@ function renderUpdated() {
 }
 async function loadBuilds() {
   if (!BS.data) {
-    // light file: meta + chars + tiers — drives the leaderboard, loads instantly
-    const res = await fetch(`data/season${BS.season}.json`);
-    BS.data = await res.json();
+    // light file: meta + chars + tiers — live-synced from upstream with automatic local fallback
+    const { data, res } = await fetchLiveJson(`season${BS.season}.json`, { timeoutMs: 12000 });
+    BS.data = data;
     BS.updatedAt = (BS.data.meta && BS.data.meta.generated) || res.headers.get("Last-Modified") || null;
     renderUpdated();
     // strategy-split combos: "char_career|variant" tier keys -> combo -> [variants]
@@ -817,8 +1001,12 @@ async function loadBuilds() {
 // Heavy file (builds + families) is fetched only when the user first opens a build detail.
 async function ensureBuilds() {
   if (BS.loaded) return;
-  // builds are required (throws -> caller catches -> can retry on next click)
-  const bd = await fetch(`data/season${BS.season}_builds.json`).then((r) => r.json());
+  // Fetch live upstream builds + local meta_s10_fixed in parallel, then patch empty normal-attack slots in-browser
+  const [bdRes, fx] = await Promise.all([
+    fetchLiveJson(`season${BS.season}_builds.json`, { timeoutMs: 45000 }),
+    BS.season === 10 ? loadFixedMeta() : Promise.resolve(false),
+  ]);
+  const bd = (BS.season === 10 && fx) ? patchBuildsWithEmptySlots(bdRes.data, fx) : bdRes.data;
   BS.data.builds = bd.builds; BS.data.families = bd.families; BS.data.board_replays = bd.board_replays || {};
   // v2 data: radar = destiny received (lower = better), matchup = placement head-to-head.
   // v3 data: build stats split by DaoXin band -> the build page gets a tier filter.
@@ -840,7 +1028,7 @@ async function ensureBuilds() {
     BS.axv = axv;
   }
   try {                                            // fates are optional (may not be deployed yet)
-    const fd = await fetch(`data/season${BS.season}_fates.json`).then((r) => r.json());
+    const fd = (await fetchLiveJson(`season${BS.season}_fates.json`, { timeoutMs: 30000 })).data;
     BS.data.fates = fd.fates; BS.data.derivations = fd.derivations; BS.data.fnames = fd.names; BS.data.dnames = fd.dnames;
     BS.data.daoyun = fd.daoyun; BS.data.ynames = fd.ynames;
     BS.data.xianmo = fd.xianmo; BS.data.xnames = fd.xnames;   // 百家之道 仙命 (season 10+)
