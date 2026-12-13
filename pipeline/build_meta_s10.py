@@ -25,6 +25,11 @@ import tarfile
 import tempfile
 import urllib.request
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 # Optional zstandard (used on Linux/CI); falls back to Windows native `tar` CLI if unavailable.
 try:
     import zstandard  # type: ignore

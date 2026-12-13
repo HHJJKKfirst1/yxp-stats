@@ -20,6 +20,11 @@ import subprocess
 import sys
 import urllib.request
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 UPSTREAM_BASE = "https://raymondwrw.github.io/yxp-card-stats/data"
 USER_AGENT = "yxp-stats-sync/1.1 (+https://github.com/HHJJKKfirst1/yxp-stats)"
 UPSTREAM_FILES = (
@@ -48,7 +53,8 @@ def download_atomic(url: str, dst: Path, timeout: int = 90) -> int:
 
 def run_step(cmd: list[str], cwd: Path) -> None:
     print(f"[sync_all] Running: {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, cwd=str(cwd), check=True)
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    subprocess.run(cmd, cwd=str(cwd), env=env, check=True)
 
 
 def main() -> int:
@@ -75,10 +81,10 @@ def main() -> int:
     print(f"[sync_all] Upstream season10.json generated={gen}, selfRecords={(s10.get('meta') or {}).get('selfRecords')}", flush=True)
 
     # 2. Rebuild meta_s10_fixed.json from latest HuggingFace replay shards
-    run_step([py, "-u", str(root / "pipeline" / "build_meta_s10.py"), "--shards", str(args.shards)], cwd=root)
+    run_step([py, "-X", "utf8", "-u", str(root / "pipeline" / "build_meta_s10.py"), "--shards", str(args.shards)], cwd=root)
 
     # 3. Patch local season10_builds.json fallback mirror with empty normal-attack slots + replays
-    run_step([py, "-u", str(root / "pipeline" / "patch_builds_empty_slots.py")], cwd=root)
+    run_step([py, "-X", "utf8", "-u", str(root / "pipeline" / "patch_builds_empty_slots.py")], cwd=root)
 
     # 4. Sync local assistant bot_runtime cache if requested or present
     if args.sync_bot_cache and DEFAULT_BOT_RUNTIME_META.parent.is_dir():

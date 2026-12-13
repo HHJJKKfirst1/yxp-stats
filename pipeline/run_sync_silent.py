@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -19,10 +20,12 @@ def main() -> int:
         if cand.is_file():
             py = str(cand)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     header = f"\n=== Auto-sync run {datetime.datetime.now().isoformat(timespec='seconds')} ===\n"
     proc = subprocess.run(
-        [py, "-u", str(SYNC), "--shards", "25", "--sync-bot-cache", "--push"],
+        [py, "-X", "utf8", "-u", str(SYNC), "--shards", "25", "--sync-bot-cache", "--push"],
         cwd=str(ROOT),
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
