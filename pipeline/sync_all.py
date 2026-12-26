@@ -70,15 +70,47 @@ def main() -> int:
 
     print(f"[sync_all] Started at {datetime.datetime.now().isoformat(timespec='seconds')}", flush=True)
 
-    # 1. Pull latest upstream snapshots
-    for fn in UPSTREAM_FILES:
-        url = f"{UPSTREAM_BASE}/{fn}"
-        size = download_atomic(url, data_dir / fn)
-        print(f"[sync_all] Downloaded {fn}: {size:,} bytes", flush=True)
+    # 1. Pull upstream snapshots ONLY if local files are missing OR upstream is strictly newer
+    local_s10_path = data_dir / "season10.json"
+    local_records = 0
+    local_gen = ""
+    if local_s10_path.is_file():
+        try:
+            lm = (json.loads(local_s10_path.read_text(encoding="utf-8")).get("meta") or {})
+            local_records = int(lm.get("selfRecords") or 0)
+            local_gen = str(lm.get("generated") or "")
+        except Exception:
+            pass
+
+    pull_upstream = not all((data_dir / fn).is_file() for fn in UPSTREAM_FILES)
+    if not pull_upstream:
+        try:
+            req = urllib.request.Request(f"{UPSTREAM_BASE}/season10.json", headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                up_s10 = json.loads(resp.read().decode("utf-8"))
+            um = up_s10.get("meta") or {}
+            up_records = int(um.get("selfRecords") or 0)
+            up_gen = str(um.get("generated") or "")
+            if up_records > local_records or (up_records == local_records and up_gen > local_gen):
+                pull_upstream = True
+            else:
+                print(
+                    f"[sync_all] Keeping fresher local season10 data "
+                    f"(local={local_records}@{local_gen} >= upstream={up_records}@{up_gen})",
+                    flush=True,
+                )
+        except Exception as exc:
+            print(f"[sync_all] Upstream check skipped ({exc}); using local season10 data.", flush=True)
+
+    if pull_upstream:
+        for fn in UPSTREAM_FILES:
+            url = f"{UPSTREAM_BASE}/{fn}"
+            size = download_atomic(url, data_dir / fn)
+            print(f"[sync_all] Downloaded {fn}: {size:,} bytes", flush=True)
 
     s10 = json.loads((data_dir / "season10.json").read_text(encoding="utf-8"))
     gen = (s10.get("meta") or {}).get("generated") or "unknown"
-    print(f"[sync_all] Upstream season10.json generated={gen}, selfRecords={(s10.get('meta') or {}).get('selfRecords')}", flush=True)
+    print(f"[sync_all] Active season10.json generated={gen}, selfRecords={(s10.get('meta') or {}).get('selfRecords')}", flush=True)
 
     # 2. Rebuild meta_s10_fixed.json from latest HuggingFace replay shards
     run_step([py, "-X", "utf8", "-u", str(root / "pipeline" / "build_meta_s10.py"), "--shards", str(args.shards)], cwd=root)

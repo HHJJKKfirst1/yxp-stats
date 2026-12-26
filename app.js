@@ -210,19 +210,23 @@ async function fetchWithTimeout(url, timeoutMs = 15000, opts = {}) {
   }
 }
 
-async function fetchLiveJson(relPath, { preferUpstream = true, timeoutMs = 15000 } = {}) {
+async function fetchLiveJson(relPath, { preferUpstream = false, timeoutMs = 15000 } = {}) {
   const localUrl = `data/${relPath}`;
   const upstreamUrl = `${UPSTREAM_DATA_BASE}/${relPath}`;
-  if (preferUpstream) {
+  const order = preferUpstream
+    ? [{ url: upstreamUrl, source: "upstream" }, { url: localUrl, source: "local" }]
+    : [{ url: localUrl, source: "local" }, { url: upstreamUrl, source: "upstream" }];
+  let lastErr = null;
+  for (const item of order) {
     try {
-      const res = await fetchWithTimeout(upstreamUrl, timeoutMs);
+      const res = await fetchWithTimeout(item.url, timeoutMs);
       const data = await res.json();
-      return { data, res, source: "upstream" };
-    } catch (_) { /* fall back to local mirror */ }
+      return { data, res, source: item.source };
+    } catch (err) {
+      lastErr = err;
+    }
   }
-  const res = await fetchWithTimeout(localUrl, timeoutMs);
-  const data = await res.json();
-  return { data, res, source: "local" };
+  throw lastErr || new Error(`failed to fetch ${relPath}`);
 }
 
 async function loadFixedMeta() {

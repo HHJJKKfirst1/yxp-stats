@@ -352,19 +352,46 @@ def iter_shard_jsons(arc_path: Path, tmp_dir: Path):
         shutil.rmtree(ex, ignore_errors=True)
 
 
-def list_latest_shards(count: int) -> list[int]:
-    info = fetch_json(HF_API, timeout=30)
-    shards = []
-    for sib in info.get("siblings") or ():
-        fn = sib.get("rfilename") or ""
-        if fn.endswith(".tar.zst") and fn[:-8].isdigit():
-            shards.append(int(fn[:-8]))
-    shards.sort(reverse=True)
-    return shards[:count]
+def list_latest_shards(count: int) -> list[tuple[int, str]]:
+    """Return latest [(shard_id, repo_rel_path)] supporting both flat and archives/XX/ layouts."""
+    shards: dict[int, str] = {}
+    # 1. Newer HuggingFace tree layout: archives/<prefix>/<sid>.tar.zst
+    try:
+        dirs = fetch_json(f"{HF_API}/tree/main/archives", timeout=30)
+        dir_paths = sorted(
+            (d.get("path") for d in dirs if isinstance(d, dict) and d.get("type") == "directory" and d.get("path")),
+            reverse=True,
+        )
+        for dpath in dir_paths[:3]:
+            entries = fetch_json(f"{HF_API}/tree/main/{dpath}", timeout=30)
+            for item in entries:
+                rel = (item.get("path") or "") if isinstance(item, dict) else ""
+                if not rel.endswith(".tar.zst"):
+                    continue
+                stem = os.path.basename(rel)[:-8]
+                if stem.isdigit():
+                    shards[int(stem)] = rel
+            if len(shards) >= count:
+                break
+    except Exception as exc:
+        print(f"  [warn] tree/archives probe fallback: {exc}", flush=True)
+
+    # 2. Legacy flat root fallback
+    if len(shards) < count:
+        info = fetch_json(HF_API, timeout=30)
+        for sib in info.get("siblings") or ():
+            fn = sib.get("rfilename") or ""
+            if fn.endswith(".tar.zst"):
+                stem = os.path.basename(fn)[:-8]
+                if stem.isdigit():
+                    shards.setdefault(int(stem), fn)
+
+    ordered = sorted(shards.items(), key=lambda kv: kv[0], reverse=True)
+    return ordered[:count]
 
 
 def extract_fixed_boards(
-    shard_ids: list[int],
+    shard_entries: list[tuple[int, str] | int],
     id_to_name: dict[int, str],
     *,
     cache_dir: Path | None = None,
@@ -386,15 +413,19 @@ def extract_fixed_boards(
 
     work_dir = Path(tempfile.mkdtemp(prefix="yxp_fixed_boards_"))
     try:
-        for sid in shard_ids:
+        for entry_item in shard_entries:
+            if isinstance(entry_item, tuple):
+                sid, rel_path = entry_item
+            else:
+                sid, rel_path = int(entry_item), f"{int(entry_item)}.tar.zst"
             arc = (cache_dir / f"{sid}.tar.zst") if cache_dir else (work_dir / f"{sid}.tar.zst")
             if cache_dir:
                 cache_dir.mkdir(parents=True, exist_ok=True)
             if not arc.exists():
                 try:
-                    arc.write_bytes(fetch_bytes(f"{HF_RESOLVE}/{sid}.tar.zst", timeout=45))
+                    arc.write_bytes(fetch_bytes(f"{HF_RESOLVE}/{rel_path}", timeout=45))
                 except Exception as exc:
-                    print(f"  [warn] skip shard {sid}: {exc}", flush=True)
+                    print(f"  [warn] skip shard {sid} ({rel_path}): {exc}", flush=True)
                     continue
 
             shard_r5 = 0
@@ -581,10 +612,19 @@ def main():
     ap.add_argument("--local-catalog", type=Path, default=Path(__file__).resolve().parent / "card_names_s10.json", help="Optional local card catalog JSON for Chinese names")
     args = ap.parse_args()
 
-    print("[1/4] Fetching S10 full-season ranking data & card names...", flush=True)
-    s10 = fetch_json(f"{STATS_BASE}/season10.json")
-    s10_builds = fetch_json(f"{STATS_BASE}/season10_builds.json")
-    names = fetch_json(f"{STATS_BASE}/names.json")
+    print("[1/4] Loading S10 full-season ranking data & card names...", flush=True)
+    local_s10 = args.outdir / "season10.json"
+    local_builds = args.outdir / "season10_builds.json"
+    local_names = args.outdir / "names.json"
+    if local_s10.is_file() and local_builds.is_file() and local_names.is_file():
+        s10 = json.loads(local_s10.read_text(encoding="utf-8"))
+        s10_builds = json.loads(local_builds.read_text(encoding="utf-8"))
+        names = json.loads(local_names.read_text(encoding="utf-8"))
+        print("      Using local data/season10*.json (authoritative standalone snapshot)", flush=True)
+    else:
+        s10 = fetch_json(f"{STATS_BASE}/season10.json")
+        s10_builds = fetch_json(f"{STATS_BASE}/season10_builds.json")
+        names = fetch_json(f"{STATS_BASE}/names.json")
     id_to_name = load_card_names(s10_builds, args.local_catalog)
     print(f"      Loaded {len(id_to_name)} card names, S10 selfRecords={s10.get('meta', {}).get('selfRecords')}", flush=True)
 
