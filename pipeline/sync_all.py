@@ -107,6 +107,16 @@ def main() -> int:
             url = f"{UPSTREAM_BASE}/{fn}"
             size = download_atomic(url, data_dir / fn)
             print(f"[sync_all] Downloaded {fn}: {size:,} bytes", flush=True)
+    else:
+        # Upstream raymondwrw is behind/stalled: run our autonomous incremental S10 builder
+        # using the lightweight E:-drive `.local_build/venv` so season10*.json stays daily-fresh!
+        inc_script = root / "pipeline" / "incremental_season10.py"
+        inc_py = root / ".local_build" / "venv" / "Scripts" / "python.exe"
+        if inc_script.is_file() and inc_py.is_file():
+            try:
+                run_step([str(inc_py), "-X", "utf8", "-u", str(inc_script)], cwd=root)
+            except Exception as exc:
+                print(f"[sync_all] Incremental S10 build warning (continuing with existing data): {exc}", flush=True)
 
     s10 = json.loads((data_dir / "season10.json").read_text(encoding="utf-8"))
     gen = (s10.get("meta") or {}).get("generated") or "unknown"
@@ -118,12 +128,62 @@ def main() -> int:
     # 3. Patch local season10_builds.json fallback mirror with empty normal-attack slots + replays
     run_step([py, "-X", "utf8", "-u", str(root / "pipeline" / "patch_builds_empty_slots.py")], cwd=root)
 
-    # 4. Sync local assistant bot_runtime cache if requested or present
+    # 4. Sync local assistant bot_runtime cache (meta_s10_fixed.json + season10 snapshot if newer)
     if args.sync_bot_cache and DEFAULT_BOT_RUNTIME_META.parent.is_dir():
         tmp = DEFAULT_BOT_RUNTIME_META.with_suffix(".json.tmp")
         shutil.copy2(data_dir / "meta_s10_fixed.json", tmp)
         os.replace(tmp, DEFAULT_BOT_RUNTIME_META)
         print(f"[sync_all] Synced local assistant cache: {DEFAULT_BOT_RUNTIME_META}", flush=True)
+        try:
+            import hashlib, re, time as _time
+            cache_dir = DEFAULT_BOT_RUNTIME_META.parent
+            ptr_path = cache_dir / "current.json"
+            cur_gen = ""
+            if ptr_path.is_file():
+                cur_gen = str((json.loads(ptr_path.read_text(encoding="utf-8")) or {}).get("generated") or "")
+            if gen and gen != "unknown" and gen > cur_gen:
+                snap_name = f"snapshot_{int(_time.time())}_auto_yxp_stats"
+                snap_dir = cache_dir / "snapshots" / snap_name
+                snap_dir.mkdir(parents=True, exist_ok=False)
+                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                fmeta = {}
+                for fn in UPSTREAM_FILES:
+                    dst = snap_dir / fn
+                    shutil.copy2(data_dir / fn, dst)
+                    raw = dst.read_bytes()
+                    fmeta[fn] = {
+                        "url": f"https://hhjjkkfirst1.github.io/yxp-stats/data/{fn}",
+                        "bytes": len(raw),
+                        "sha256": hashlib.sha256(raw).hexdigest().upper(),
+                        "etag": None,
+                        "last_modified": now_iso,
+                    }
+                b_head = (snap_dir / "season10_builds.json").read_bytes()[:4096].decode("utf-8", errors="ignore")
+                f_head = (snap_dir / "season10_fates.json").read_bytes()[:65536].decode("utf-8", errors="ignore")
+                bv = int(re.search(r'"v"\s*:\s*(\d+)', b_head).group(1))
+                fv = int(re.search(r'"v"\s*:\s*(\d+)', f_head).group(1))
+                manifest = {
+                    "source": "https://hhjjkkfirst1.github.io/yxp-stats",
+                    "fetched_at_utc": now_iso,
+                    "include_cards": False,
+                    "season": (s10.get("meta") or {}).get("season", 10),
+                    "generated": gen,
+                    "self_records": (s10.get("meta") or {}).get("selfRecords"),
+                    "build_schema_version": bv,
+                    "selection_schema_version": fv,
+                    "files": fmeta,
+                }
+                (snap_dir / "source_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                ptmp = ptr_path.with_suffix(".json.tmp")
+                ptmp.write_text(json.dumps({"snapshot": snap_name, "season": 10, "generated": gen, "fetched_at_utc": now_iso}, ensure_ascii=False), encoding="utf-8")
+                os.replace(ptmp, ptr_path)
+                # Keep only latest 2 snapshots so bot_runtime never bloats on disk
+                snaps = sorted((p for p in (cache_dir / "snapshots").iterdir() if p.is_dir() and p.name.startswith("snapshot_")), key=lambda p: p.stat().st_mtime, reverse=True)
+                for old_s in snaps[2:]:
+                    shutil.rmtree(old_s, ignore_errors=True)
+                print(f"[sync_all] Published local assistant snapshot: {snap_name} (generated={gen})", flush=True)
+        except Exception as exc:
+            print(f"[sync_all] Local snapshot sync warning: {exc}", flush=True)
 
     # 5. Optional git commit & push
     if args.push:

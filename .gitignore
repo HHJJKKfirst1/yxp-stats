@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 *.tmp
 pipeline/auto_sync.log
+.local_build/
